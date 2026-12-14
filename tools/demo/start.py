@@ -91,7 +91,7 @@ def clean_env() -> dict:
 
 
 def say(status: str, text: str) -> None:
-    print(f"[{status}] {text}")
+    print(f"[{status}] {text}", flush=True)
 
 
 def check_prerequisites(r: Runner) -> None:
@@ -282,7 +282,7 @@ def main(argv: list[str] | None = None, runner: Runner | None = None) -> int:
                     f"backup/main-{origin_sha[:7]}." if own_work else
                     f"Your fork's current main ({origin_sha[:7]}) stays in the demo repository's main.")
             print(f"\nThis replaces the main branch of {fork}, on GitHub and in this checkout, with the lean start "
-                  f"({STAGE0}).\n{kept}")
+                  f"({STAGE0}).\n{kept}", flush=True)
             if r.ask("Type yes to continue: ").strip().lower() != "yes":
                 say("stop", "nothing changed")
                 return 1
