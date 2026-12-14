@@ -74,24 +74,34 @@ def labels_json(matching=True):
     return json.dumps([{"name": n, "color": c, "description": d} for n, c, d in start.LABELS])
 
 
+def workflow_state(state, path=start.CI_WORKFLOW):
+    return json.dumps([{"path": path, "state": state}])
+
+
 def reads(origin=f"https://github.com/{FORK}.git", origin_sha=OLD, stage0=S0, upstream_main=UM, local_main=OLD,
-          branch="main", status="", ahead="0", workflows='["active"]', actions="true", upstream_remote=None,
-          set_default="", labels=None, limit="{}", tracking="origin/main", issues=True, default="main"):
+          branch="main", status="", ahead="0", workflows=None, actions="true", upstream_remote=None,
+          set_default="", labels=None, limit="{}", tracking="origin/main", issues=True, default="main",
+          push_urls=None, backups="", known_backups=()):
     source = "upstream" if upstream_remote else URL
+    if workflows is None:
+        workflows = workflow_state("active")
     table = {
         ("node", "--version"): "v24.1.0",
         ("git", "remote", "get-url", "origin"): origin,
         ("gh", "repo", "view", FORK, "--json", "hasIssuesEnabled,defaultBranchRef"):
             json.dumps({"hasIssuesEnabled": issues, "defaultBranchRef": {"name": default}}),
         ("gh", "api", f"repos/{FORK}/actions/permissions", "--jq", ".enabled"): actions,
-        ("gh", "api", f"repos/{FORK}/actions/workflows", "--jq", "[.workflows[].state]"): workflows,
+        ("gh", "api", f"repos/{FORK}/actions/workflows", "--jq", "[.workflows[] | {path, state}]"): workflows,
+        ("git", "remote", "get-url", "--push", "--all", "origin"): push_urls if push_urls is not None else origin,
+        ("git", "ls-remote", "origin", "refs/heads/backup/main-*"): backups,
         ("git", "fetch", "-q", "origin", "main"): "",
         ("git", "rev-parse", "refs/remotes/origin/main"): origin_sha,
         ("git", "fetch", "-q", source, "refs/heads/stage/0-lean-start"): "",
         ("git", "fetch", "-q", source, "refs/heads/main"): "",
         ("git", "rev-parse", "FETCH_HEAD^{commit}"): [stage0, upstream_main],
         ("git", "status", "--porcelain"): status,
-        ("git", "rev-list", "--count", "refs/heads/main", "--not", "refs/remotes/origin/main", upstream_main): ahead,
+        ("git", "rev-list", "--count", "refs/heads/main", "--not", "refs/remotes/origin/main", upstream_main,
+         *known_backups): ahead,
         ("git", "rev-parse", "--absolute-git-dir"): "/tmp/checkout/.git",
         ("gh", "repo", "set-default", "--view"): set_default,
         ("gh", "label", "list", "-R", FORK, "--limit", "500", "--json", "name,color,description"):
@@ -164,11 +174,50 @@ class StartTest(unittest.TestCase):
         self.assertIn("python3 /tmp/checkout/.git/canga-demo-start.py", err)
 
     def test_fails_when_actions_disabled_on_fork(self):
-        runner = FakeRunner(reads(workflows='["disabled_fork"]'))
+        runner = FakeRunner(reads(workflows=workflow_state("disabled_fork")))
         code, _, err = run_main(runner, "--yes")
         self.assertEqual(code, 1)
         self.assertIn("I understand my workflows", err)
         self.assertEqual(runner.changed(), [])
+
+    def test_fails_when_ci_workflow_is_off_missing_or_unreadable(self):
+        cases = ((workflow_state("disabled_manually"), "true", "disabled manually"),
+                 (workflow_state("active", path=".github/workflows/other.yml"), "true", "I understand my workflows"),
+                 (workflow_state("active"), "false", "Actions are off"))
+        for workflows, enabled, words in cases:
+            runner = FakeRunner(reads(workflows=workflows, actions=enabled))
+            code, _, err = run_main(runner, "--yes")
+            self.assertEqual(code, 1, words)
+            self.assertIn(words, err)
+            self.assertEqual(runner.changed(), [])
+        table = reads()
+        table[("gh", "api", f"repos/{FORK}/actions/permissions", "--jq", ".enabled")] = StartError("HTTP 403")
+        code, _, err = run_main(FakeRunner(table), "--yes")
+        self.assertEqual(code, 1)
+        self.assertIn("HTTP 403", err)
+
+    def test_refuses_when_origin_pushes_somewhere_else(self):
+        runner = FakeRunner(reads(push_urls=f"https://github.com/{FORK}.git\n{URL}"))
+        code, _, err = run_main(runner, "--yes")
+        self.assertEqual(code, 1)
+        self.assertIn("pushes to", err)
+        self.assertEqual(runner.changed(), [])
+
+    def test_resumes_after_backup_and_push_succeeded(self):
+        backup_line = f"{OLD}\trefs/heads/backup/main-{OLD[:7]}"
+        runner = FakeRunner(reads(origin_sha=S0, local_main=OLD, backups=backup_line, known_backups=(OLD,)),
+                            oks={("git", "merge-base", "--is-ancestor", S0, UM): True})
+        code, out, _ = run_main(runner, "--yes")
+        self.assertEqual(code, 0, out)
+        self.assertFalse(any(c[:2] == ("git", "push") for c in runner.changed()))
+        self.assertIn(RESET, runner.changed())
+
+    def test_dry_run_says_nothing_changed(self):
+        runner = FakeRunner(reads())
+        code, out, _ = run_main(runner, "--dry-run")
+        self.assertEqual(code, 0)
+        self.assertIn("Dry run: your fork and your branches are unchanged", out)
+        self.assertNotIn(("ask", "Type yes to continue: "), runner.calls)
 
     def test_refuses_issues_off_and_other_default_branch(self):
         for kwargs, words in (({"issues": False}, "--enable-issues"), ({"default": "master"}, "default branch")):

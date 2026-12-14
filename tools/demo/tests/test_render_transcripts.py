@@ -58,6 +58,29 @@ class RenderTest(unittest.TestCase):
         self.assertNotIn("User responded", out)
         self.assertNotIn("`ask_user`", out)
 
+    def test_renders_options_that_exist_only_in_the_form(self):
+        schema = {"properties": {
+            "fruit": {"type": "string", "title": "Fruit", "oneOf": [{"const": "a", "title": "Apples"},
+                                                                    {"const": "p", "title": "Pears"}]},
+            "extras": {"type": "array", "items": {"anyOf": [{"const": "x", "title": "Extra cream"}]}},
+            "size": {"type": "string", "enum": ["s", "l"], "enumNames": ["Small", "Large"]},
+            "note": {"type": "string", "title": "Note"},
+        }}
+        events = [event("human_response.recorded", response={"message": "Order?", "requestedSchema": schema,
+                                                              "content": {"fruit": "p", "extras": ["x"]}})]
+        out = rt.render(events, scrubber())
+        for words in ("`p`: Pears", "`a`: Apples", "`x`: Extra cream", "`l`: Large", "note (Note): string",
+                      "fruit: p"):
+            self.assertIn(words, out)
+
+    def test_shows_failures_that_carry_only_an_error(self):
+        events = [event("tool.execution_start", toolCallId="t1", toolName="bash", arguments={"description": "run"}),
+                  event("tool.execution_complete", toolCallId="t1", success=False,
+                        error={"code": "denied", "message": f"Command blocked in {HOME}/x"})]
+        out = rt.render(events, scrubber())
+        self.assertIn("failed:", out)
+        self.assertIn("Command blocked in <home>/x", out)
+
     def test_clips_long_output(self):
         output = "\n".join(f"line {i}" for i in range(20))
         events = [event("tool.execution_start", toolCallId="t1", toolName="bash", arguments={"description": "list"}),
@@ -114,6 +137,27 @@ class MainTest(unittest.TestCase):
             redact = Path(tmp) / "redact.txt"
             redact.write_text(f"# private names\n{PRIVATE}\n")
             self.assertEqual(rt.read_redactions([], str(redact)), [PRIVATE])
+
+    def test_refuses_to_render_without_private_names(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "events.jsonl"
+            log.write_text(json.dumps(event("user.message", content="hello")) + "\n")
+            empty = Path(tmp) / "empty.txt"
+            empty.write_text("# nothing yet\n")
+            out_dir = Path(tmp) / "out"
+            code = rt.main(["--out", str(out_dir), "--home", HOME, "--redact-file", str(empty), str(log)])
+            self.assertEqual(code, 2)
+            self.assertFalse(out_dir.exists() and any(out_dir.iterdir()))
+            code = rt.main(["--out", str(out_dir), "--home", HOME, "--redact-file", str(empty), "--no-redact",
+                            str(log)])
+            self.assertEqual(code, 0)
+
+    def test_default_redact_file_is_inside_the_git_folder(self):
+        import subprocess
+        git_dir = subprocess.run(["git", "rev-parse", "--absolute-git-dir"], capture_output=True, text=True)
+        if git_dir.returncode != 0:
+            self.skipTest("not run inside a git checkout")
+        self.assertEqual(rt.default_redact_file(), Path(git_dir.stdout.strip()) / rt.REDACT_NAME)
 
 
 if __name__ == "__main__":

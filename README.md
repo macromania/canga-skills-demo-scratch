@@ -4,7 +4,7 @@ Watch wayfinder plan a reading-list app and cng-orchestrate build it into merged
 
 <!-- After the reference run: a screenshot of the finished reading list goes here. -->
 
-The skills come from [macromania/canga-skills](https://github.com/macromania/canga-skills) (cng-orchestrate, cng-plan, cng-implement, cng-review-pr and cng-merge) and [mattpocock/skills](https://github.com/mattpocock/skills) (wayfinder, grilling, domain-modeling, prototype and research). This repository started from eight small files and no code. Agents planned the app as GitHub issues, then built it through reviewed pull requests.
+The skills come from [macromania/canga-skills](https://github.com/macromania/canga-skills) (cng-orchestrate, cng-plan, cng-implement, cng-review-pr, cng-merge and cng-report) and [mattpocock/skills](https://github.com/mattpocock/skills) (wayfinder, grilling, domain-modeling, prototype and research). This repository started from eight small files and no code. Agents planned the app as GitHub issues, then built it through reviewed pull requests.
 
 ## The story, stage by stage
 
@@ -40,9 +40,10 @@ Each stage is the point where a different skill takes over. Its branch is the co
 
 1. Fork this repository. In your fork, switch on Issues (Settings, then General, then Features), and on the Actions tab click "I understand my workflows, go ahead and enable them".
 2. Clone your fork, and run `make start` in it. It checks what you need, prepares your fork, asks before replacing your fork's `main` with the lean start, and restores the skills. Run `make help` to see what it does first.
-3. Start Copilot CLI in that folder, and type `/wayfinder chart a map for the idea in instructions/context.md`. Answer its questions until it writes the build epic.
-4. Type `/cng-orchestrate follow instructions/build.md`. Answer its one start-up question, and check the order of the build issues in its first report.
-5. Watch the dashboard it offers. If you want hourly updates, run `/cng-report` in another session.
+3. Start Copilot CLI in that folder, and type `/wayfinder chart a map for the idea in instructions/context.md`. Answer its questions. Charting ends once the map exists, as an issue labelled `wayfinder:map`, and its research tickets are answered.
+4. Type `/wayfinder <the map's URL>`. In this demo, that one session works every ticket with you, one after another, and ends by writing the build epic.
+5. Type `/cng-orchestrate follow instructions/build.md`. Answer its one start-up question, and check the order of the build issues in its first report.
+6. Watch the dashboard it offers. If you want hourly updates, run `/cng-report` in another session.
 
 If `make start` stops partway through, fix what it reports, and run the command it prints. Its own copy waits in your checkout's git folder, because the lean start has no `make start`.
 

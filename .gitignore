@@ -14,9 +14,6 @@ Thumbs.db
 __pycache__/
 *.pyc
 
-# Private names the transcript script removes (see tools/demo/render_transcripts.py)
-.redact.local
-
 # Skills restored from skills-lock.json (see AGENTS.md). Only these names are
 # ignored, so the project can still commit its own skills under .agents/skills/.
 .agents/skills/wayfinder/

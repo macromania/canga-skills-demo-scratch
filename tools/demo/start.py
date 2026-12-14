@@ -20,6 +20,7 @@ from pathlib import Path
 UPSTREAM = "macromania/canga-skills-demo"
 UPSTREAM_URL = f"https://github.com/{UPSTREAM}.git"
 STAGE0 = "stage/0-lean-start"
+CI_WORKFLOW = ".github/workflows/ci.yml"
 RESUME_NAME = "canga-demo-start.py"
 MIN_NODE = (22, 20)
 MULTIPLEXERS = ("tmux", "herdr", "rex", "cmux")
@@ -124,6 +125,11 @@ def read_fork(r: Runner) -> str:
     if fork == UPSTREAM:
         raise StartError(f"this is the demo repository itself ({UPSTREAM}). Fork it on GitHub, clone your fork, "
                          "and run this there.")
+    push_urls = r.run(["git", "remote", "get-url", "--push", "--all", "origin"]).splitlines()
+    wrong = [u for u in push_urls if parse_repo(u) != fork]
+    if wrong:
+        raise StartError(f"`origin` fetches from {fork} but pushes to {', '.join(wrong)}. Make it push to your fork "
+                         "only (`git remote set-url --push origin <your fork's URL>`), then run this again.")
     info = json.loads(r.run(["gh", "repo", "view", fork, "--json", "hasIssuesEnabled,defaultBranchRef"]))
     if not info.get("hasIssuesEnabled"):
         raise StartError(f"Issues are off in {fork}. Turn them on with `gh repo edit {fork} --enable-issues`, "
@@ -132,15 +138,27 @@ def read_fork(r: Runner) -> str:
     if default != "main":
         raise StartError(f"{fork}'s default branch is `{default}`, not `main`. Change it in the repository's "
                          "settings, then run this again.")
-    actions_on = r.run(["gh", "api", f"repos/{fork}/actions/permissions", "--jq", ".enabled"], check=False)
-    states = json.loads(r.run(["gh", "api", f"repos/{fork}/actions/workflows", "--jq", "[.workflows[].state]"],
-                              check=False) or "[]")
-    if actions_on == "false" or "disabled_fork" in states:
-        raise StartError(f"Actions are off in {fork}, and CI has to run for pull requests to merge. Open "
-                         f"https://github.com/{fork}/actions and click \"I understand my workflows, go ahead and "
-                         "enable them\", then run this again.")
+    check_ci_workflow(r, fork)
     say("ok", f"your fork is {fork}")
     return fork
+
+
+def check_ci_workflow(r: Runner, fork: str) -> None:
+    """CI has to run for pull requests to merge, so Actions and the CI workflow must both be on."""
+    actions_tab = f"https://github.com/{fork}/actions"
+    if r.run(["gh", "api", f"repos/{fork}/actions/permissions", "--jq", ".enabled"]) != "true":
+        raise StartError(f"Actions are off in {fork}. Turn them on in the repository's settings (Actions, then "
+                         "General), then run this again.")
+    workflows = json.loads(r.run(["gh", "api", f"repos/{fork}/actions/workflows",
+                                  "--jq", "[.workflows[] | {path, state}]"]) or "[]")
+    state = next((w.get("state") for w in workflows if w.get("path") == CI_WORKFLOW), None)
+    if state == "active":
+        return
+    if state is None or state == "disabled_fork":
+        raise StartError(f"Actions aren't running in {fork} yet. Open {actions_tab} and click \"I understand my "
+                         "workflows, go ahead and enable them\", then run this again.")
+    raise StartError(f"the CI workflow is {state.replace('_', ' ')} in {fork}. Open {actions_tab}, select the "
+                     "workflow named CI, and enable it, then run this again.")
 
 
 def check_upstream_remote(r: Runner) -> bool:
@@ -170,9 +188,14 @@ def check_local(r: Runner, upstream_main_sha: str) -> str | None:
         raise StartError("your working tree has changes. Commit or stash them, then run this again.")
     local_main = r.run(["git", "rev-parse", "--verify", "--quiet", "refs/heads/main"], check=False) or None
     if local_main:
-        # Commits that neither your fork's main nor the demo repository's main has would be lost.
+        # Commits that neither your fork (its main, or a backup this script made) nor the demo repository's main
+        # has would be lost.
+        backups = [line.split()[0] for line in
+                   r.run(["git", "ls-remote", "origin", "refs/heads/backup/main-*"], check=False).splitlines()
+                   if line.strip()]
+        known = [sha for sha in backups if r.ok(["git", "cat-file", "-e", f"{sha}^{{commit}}"])]
         ahead = r.run(["git", "rev-list", "--count", "refs/heads/main", "--not", "refs/remotes/origin/main",
-                       upstream_main_sha])
+                       upstream_main_sha, *known])
         if ahead != "0":
             raise StartError(f"your local `main` has {ahead} commit(s) that only exist in this checkout. Push them "
                              "or move them to another branch, then run this again.")
@@ -265,7 +288,9 @@ def restore_skills(r: Runner) -> None:
 def main(argv: list[str] | None = None, runner: Runner | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--yes", action="store_true", help="don't ask before replacing your fork's main")
-    parser.add_argument("--dry-run", action="store_true", help="check everything, change nothing")
+    parser.add_argument("--dry-run", action="store_true",
+                        help="check everything and show what would change; it fetches from GitHub, but changes "
+                             "neither your fork nor your branches")
     args = parser.parse_args(argv)
     r = runner or Runner(dry_run=args.dry_run)
     resume: Path | None = None
@@ -301,6 +326,9 @@ def main(argv: list[str] | None = None, runner: Runner | None = None) -> int:
     except KeyboardInterrupt:
         print("\nstopped", file=sys.stderr)
         return 130
+    if args.dry_run:
+        print("\nDry run: your fork and your branches are unchanged. Run it without --dry-run to make the changes.")
+        return 0
     print("\nReady. Start Copilot CLI in this folder, then type:\n"
           "  /wayfinder chart a map for the idea in instructions/context.md")
     return 0
