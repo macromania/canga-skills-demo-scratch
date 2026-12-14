@@ -217,6 +217,8 @@ class StartTest(unittest.TestCase):
         code, out, _ = run_main(runner, "--dry-run")
         self.assertEqual(code, 0)
         self.assertIn("Dry run: your fork and your branches are unchanged", out)
+        self.assertIn("[would] gh now targets", out)
+        self.assertNotIn("[done]", out)
         self.assertNotIn(("ask", "Type yes to continue: "), runner.calls)
 
     def test_refuses_issues_off_and_other_default_branch(self):

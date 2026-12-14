@@ -91,7 +91,12 @@ def clean_env() -> dict:
     return {k: v for k, v in os.environ.items() if not GIT_CONFIG_VAR.match(k)}
 
 
+DRY_RUN = False
+
+
 def say(status: str, text: str) -> None:
+    if DRY_RUN and status == "done":
+        status = "would"
     print(f"[{status}] {text}", flush=True)
 
 
@@ -292,6 +297,8 @@ def main(argv: list[str] | None = None, runner: Runner | None = None) -> int:
                         help="check everything and show what would change; it fetches from GitHub, but changes "
                              "neither your fork nor your branches")
     args = parser.parse_args(argv)
+    global DRY_RUN
+    DRY_RUN = args.dry_run
     r = runner or Runner(dry_run=args.dry_run)
     resume: Path | None = None
     try:
